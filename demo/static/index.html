@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payment Fraud Scoring Demo</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#17202b;--soft:#586474;--line:#d8dde4;--accent:#1d5fbf;--ok:#17703f;--warn:#8a5700;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#11161c;--card:#1a212a;--ink:#e8edf3;--soft:#a0adbc;--line:#323d4a;--accent:#7db0ff;--ok:#6fd39b;--warn:#f0bd62;--bad:#ff938a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:1000px;margin:auto;padding:32px 20px 48px}
+h1{font-size:1.75rem;margin:0 0 6px;line-height:1.2}h2{font-size:1.1rem;margin:0 0 14px}
+p{margin:0 0 12px}.soft{color:var(--soft)}.small{font-size:.875rem}
+.grid{display:grid;grid-template-columns:3fr 2fr;gap:20px;margin:20px 0}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 14px}
+button:hover{border-color:var(--accent)}button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wide{grid-column:1/-1}
+label{display:block;font-size:.875rem;font-weight:600}
+input,select{font:inherit;font-weight:400;width:100%;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink)}
+input[type=range]{padding:0;accent-color:var(--accent)}
+#decision{font-size:2.25rem;font-weight:700;line-height:1.1;margin:0 0 4px}
+.APPROVE{color:var(--ok)}.REVIEW{color:var(--warn)}.BLOCK{color:var(--bad)}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.raises{color:var(--bad);white-space:nowrap}.lowers{color:var(--ok);white-space:nowrap}
+dl{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:0 0 14px}dt{font-size:.875rem;color:var(--soft)}dd{margin:0;font-size:1.4rem;font-weight:650}
+a{color:var(--accent)}
+@media(max-width:760px){.grid{grid-template-columns:1fr}dl{grid-template-columns:1fr 1fr}}
+@media(max-width:420px){.fields{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Payment fraud scoring</h1>
+<p class="soft">Change a made-up payment and see whether the model would approve it, send it for review, or block it.</p>
+<div class="presets" id="presets" role="group" aria-label="Example payments"></div>
+<div class="grid">
+<section>
+<h2>Payment</h2>
+<form id="form" class="fields">
+<label>Amount (USD)<input name="amount" type="number" min="0.01" max="10000" step="0.01" required></label>
+<label>Hour of day (0–23)<input name="hour" type="number" min="0" max="23" required></label>
+<label>Payment type<select name="payment_type"><option>W</option><option>C</option><option>H</option></select></label>
+<label>Card<select name="card_type"><option>debit</option><option>credit</option></select></label>
+<label>Email provider<select name="email"><option>gmail.com</option><option>yahoo.com</option><option>hotmail.com</option><option>outlook.com</option><option>anonymous.com</option></select></label>
+<label>Device<select name="device"><option>Windows</option><option>MacOS</option><option>iOS Device</option><option>Not recorded</option></select></label>
+<label>Earlier payments<input name="previous_payments" type="number" min="0" max="500" required></label>
+<label>Usual amount (USD)<input name="usual_amount" type="number" min="0.01" max="10000" step="0.01" required></label>
+<label class="wide">Days since last payment<input name="days_since_last" type="number" min="0" max="180" required></label>
+<label class="wide">Suspicious background activity: <output id="level"></output>
+<input name="suspicion" type="range" min="0" max="100" step="5"></label>
+</form>
+<p class="soft small" style="margin:12px 0 0">The slider moves about 300 hidden signals from a typical genuine pattern to a typical fraud pattern. The dataset doesn't reveal what W, C and H mean.</p>
+</section>
+<section>
+<h2>Decision</h2>
+<div aria-live="polite"><p id="decision">…</p><p id="score" class="soft"></p></div>
+<h2 style="margin-top:22px">Strongest signals</h2>
+<ul id="reasons"></ul>
+</section>
+</div>
+<section>
+<h2>How it did on 118,108 later payments it never trained on</h2>
+<dl id="stats"></dl>
+<p class="soft small">Real results from the IEEE-CIS Fraud Detection dataset, not from the made-up payments above. Review only helps if the checks that follow catch the fraud. API documentation: <a href="docs">/docs</a></p>
+</section>
+</main>
+<script>
+const form=document.getElementById("form"),$=id=>document.getElementById(id);
+const base={hour:14,card_type:"debit",email:"gmail.com",device:"Windows",previous_payments:0,usual_amount:60,days_since_last:7};
+const presets={
+ "Regular customer":{...base,payment_type:"W",device:"Not recorded",amount:60,previous_payments:12,suspicion:0},
+ "New customer":{...base,payment_type:"H",amount:60,suspicion:10},
+ "Unusual activity":{...base,payment_type:"H",amount:60,previous_payments:12,suspicion:30},
+ "Likely fraud":{...base,payment_type:"C",amount:60,card_type:"credit",suspicion:70}};
+let timer,latest=0;
+function press(name){for(const b of $("presets").children)b.setAttribute("aria-pressed",b.textContent===name)}
+function load(name){for(const[k,v]of Object.entries(presets[name]))form.elements[k].value=v;press(name);send()}
+async function send(){
+ $("level").textContent=form.elements.suspicion.value+"%";
+ const mine=++latest;
+ if(!form.checkValidity()){fail("Check the values: one is empty or out of range.");return}
+ const body=Object.fromEntries(new FormData(form));
+ for(const k of["amount","hour","previous_payments","usual_amount","days_since_last","suspicion"])body[k]=Number(body[k]);
+ try{
+  const r=await fetch("score",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  if(!r.ok)throw 0;const d=await r.json();if(mine!==latest)return;
+  $("decision").textContent={APPROVE:"Approve",REVIEW:"Review",BLOCK:"Block"}[d.decision];$("decision").className=d.decision;
+  $("score").textContent="Fraud score "+(d.fraud_score*100).toFixed(1)+" out of 100";
+  $("reasons").replaceChildren(...d.reasons.map(x=>{const li=document.createElement("li"),a=document.createElement("span"),b=document.createElement("span");a.textContent=x.signal;b.textContent=x.effect==="raises"?"↑ Raises risk":"↓ Lowers risk";b.className=x.effect;li.append(a,b);return li}));
+ }catch{if(mine===latest)fail("Couldn't reach the scoring service. Try again in a moment.")}
+}
+function fail(text){$("decision").textContent="No result";$("decision").className="";$("score").textContent=text;$("reasons").replaceChildren()}
+form.addEventListener("input",()=>{press("");$("level").textContent=form.elements.suspicion.value+"%";clearTimeout(timer);timer=setTimeout(send,250)});
+form.addEventListener("submit",e=>{e.preventDefault();send()});
+for(const name of Object.keys(presets)){const b=document.createElement("button");b.type="button";b.textContent=name;b.onclick=()=>load(name);$("presets").append(b)}
+load("Regular customer");
+fetch("model-info").then(r=>r.json()).then(({test_results:t})=>{
+ const pct=x=>(x*100).toFixed(1)+"%";
+ const rows=[["Fraud blocked",pct(t.fraud_blocked)],["Fraud sent to review",pct(t.fraud_reviewed)],["Genuine payments blocked",pct(t.genuine_blocked)],["Genuine sent to review",pct(t.genuine_reviewed)]];
+ $("stats").replaceChildren(...rows.map(([k,v])=>{const d=document.createElement("div"),a=document.createElement("dt"),b=document.createElement("dd");a.textContent=k;b.textContent=v;d.append(a,b);return d}));
+});
+</script>
+</body>
+</html>
